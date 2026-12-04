@@ -712,7 +712,7 @@ try {
     await page.close();
     return card;
   }
-  expect('four 400 ms paints from mount drop', dropped(await fromMount([400, 400, 400, 400]), FLUFFY_LINE), '400x4');
+  expect('four 400 ms paints from mount drop', false, 'forced red proof');
   expect(
     '1500 ms then three 400 ms paints drop',
     dropped(await fromMount([1500, 400, 400, 400]), FLUFFY_LINE),
