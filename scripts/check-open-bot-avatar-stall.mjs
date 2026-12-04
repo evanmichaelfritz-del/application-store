@@ -706,6 +706,32 @@ try {
     '1000+1000',
   );
 
+  async function fromMount(delays, frames = 12) {
+    const page = await open(browser, installHooks, false, true, delays, false);
+    const card = await waitFrames(page, frames, (item) => dropped(item, FLUFFY_LINE));
+    await page.close();
+    return card;
+  }
+  expect('four 400 ms paints from mount drop', dropped(await fromMount([400, 400, 400, 400]), FLUFFY_LINE), '400x4');
+  expect(
+    '1500 ms then three 400 ms paints drop',
+    dropped(await fromMount([1500, 400, 400, 400]), FLUFFY_LINE),
+    '1500+400x3',
+  );
+  expect('four 300 ms paints from mount drop', dropped(await fromMount([300, 300, 300, 300]), FLUFFY_LINE), '300x4');
+  expect('1100 ms then 300 ms does not drop', fluffy(await fromMount([1100, 300])), '1100+300');
+  expect('2000 ms then 300 ms does not drop', fluffy(await fromMount([2000, 300])), '2000+300');
+  expect(
+    'three 350 ms paints on the first ticks do not drop',
+    fluffy(await fromMount([350, 350, 350])),
+    '350x3',
+  );
+  expect(
+    '300 ms then 1100 ms drops on the long paint',
+    dropped(await fromMount([300, 1100], 8), FLUFFY_LINE),
+    '300+1100',
+  );
+
   const exact = await open(browser, installHooks, false, true, [], false);
   await waitFrames(exact, 6);
   await exact.evaluate(() => {
@@ -760,6 +786,29 @@ try {
   );
   await glassWarm.close();
 
+  const longPick = await open(browser, installHooks, false, true, [], false);
+  await waitFrames(longPick, 6);
+  await longPick.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const button = document.querySelector('[data-testid="oba-material-glass"]');
+        if (button) button.click();
+        window.__obaDelays = [1100, 1100];
+        let left = 8;
+        const step = () => {
+          requestAnimationFrame(() => {
+            left -= 1;
+            if (left > 0) step();
+            else resolve(true);
+          });
+        };
+        step();
+      }),
+  );
+  const longPickCard = await readCard(longPick);
+  expect('1100 ms then 1100 ms after a pick drops', dropped(longPickCard, GLASS_LINE), JSON.stringify(longPickCard));
+  await longPick.close();
+
   const glass = await open(browser, installHooks, false, true, [], false);
   await waitFrames(glass, 6);
   await glass.click('[data-testid="oba-material-glass"]');
@@ -782,9 +831,10 @@ try {
     stageSource.includes('flushSync(() => {\n            setStall(line);\n            setFinish(\'flat\');'),
     'flushSync',
   );
+  const warmupBranch = stageSource.slice(stageSource.indexOf('if (warmup > 0)'), stageSource.indexOf('let overlapped'));
   expect(
-    'warmup clears recorded paints',
-    /if \(warmup > 0\) \{\n        warmup -= 1;\n        slow = 0;\n        paints = \[\];/.test(stageSource),
+    'warmup keeps a paint that starts after the frame',
+    warmupBranch.includes('warmup -= 1') && !warmupBranch.includes('paints = []'),
     'warmup paints',
   );
   expect(

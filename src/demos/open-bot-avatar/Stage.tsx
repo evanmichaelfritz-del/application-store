@@ -20,8 +20,8 @@ const GROUPS: readonly PresetGroup[] = ['Examples', 'More'];
  * Flat, and the first two frames after Fluffy or Glass is chosen are skipped.
  * One own paint of at least 1000 ms switches the finish to Flat on that paint,
  * using the full paint time, not only the part that falls inside the frame.
- * Right after Fluffy or Glass is chosen, the first such paint is skipped and
- * the next one switches. Browsers that cannot see other long work on the page
+ * A paint in the first frame after Fluffy or Glass is chosen is not counted.
+ * Browsers that cannot see other long work on the page
  * use three slow frames in a row over 250 ms instead. A hidden page does not
  * count, and showing the page again resets the clock. A frame on time clears
  * the run.
@@ -320,7 +320,8 @@ export function OpenBotAvatarStage({ credit }: { credit?: ReactNode }) {
       if (warmup > 0) {
         warmup -= 1;
         slow = 0;
-        paints = [];
+        // The frame time is a few milliseconds before this frame's paint, so
+        // that paint is still pending. Leave it for the next check.
         raf = requestAnimationFrame(tick);
         return;
       }
