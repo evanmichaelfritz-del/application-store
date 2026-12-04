@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { CARD_CSS } from './cardCss';
 import { COLOR_ROW, DEFAULT_PRESET_ID, PRESETS, presetById, type PresetGroup } from './presets';
-import { mountAvatar, type AvatarMaterial, type AvatarOptions, type MountedAvatar } from './vendor/core/dom';
+import { mountAvatar, subscribeFrames, type AvatarMaterial, type AvatarOptions, type MountedAvatar } from './vendor/core/dom';
 import { fluffy } from './vendor/core/dom/materials/fluffy';
 import { glass } from './vendor/core/dom/materials/glass';
 import { validateAvatar } from './vendor/core';
@@ -13,17 +14,53 @@ type Finish = 'flat' | 'fluffy' | 'glass';
 const FINISHES: readonly Finish[] = ['flat', 'fluffy', 'glass'];
 const GROUPS: readonly PresetGroup[] = ['Examples', 'More'];
 /**
- * Drop Fluffy or Glass to Flat after this many consecutive visible frames,
- * each slower than STALL_MS. 250 ms is 4 fps. The first frames are skipped
- * so the shader compile is not in the run. A hidden page does not count,
- * and becoming visible again resets the clock so the return gap is not a
- * slow frame. A frame on time clears the run. A slow paint still counts
- * when that paint is itself a long task.
+ * If Fluffy or Glass is showing, a frame over 250 ms counts only when the
+ * avatar's own paint is at least 40% of that frame, or when no other long
+ * work overlapped it. Three counted frames in a row switch the finish to
+ * Flat, and the first two frames after Fluffy or Glass is chosen are skipped.
+ * One own paint of at least 1000 ms switches the finish to Flat on that paint,
+ * using the full paint time, not only the part that falls inside the frame.
+ * A paint in the first frame after Fluffy or Glass is chosen is not counted.
+ * Browsers that cannot see other long work on the page
+ * use three slow frames in a row over 250 ms instead. A hidden page does not
+ * count, and showing the page again resets the clock. A frame on time clears
+ * the run.
  */
 const STALL_MS = 250;
 const STALL_FRAMES = 3;
 /** Frames to ignore after Fluffy or Glass starts, covering the first paint. */
 const WARMUP_FRAMES = 2;
+/** A gap this full of the avatar's paint counts even when that paint is a long task. */
+const PAINT_SHARE = 0.4;
+/** An own paint this long switches to Flat. Measured from measure() to draw(), not clipped to the gap. */
+const STALL_CAP_MS = 1000;
+
+interface TimeSpan {
+  start: number;
+  end: number;
+}
+
+function spanOverlaps(span: TimeSpan, start: number, end: number): boolean {
+  return span.start < end && span.end > start;
+}
+
+/**
+ * Clipped time of paints that start inside the gap. A paint that started
+ * earlier does not leak in, and a paint is not counted again in the next gap.
+ */
+function paintInGap(spans: readonly TimeSpan[], start: number, end: number): { painted: number; pending: TimeSpan[] } {
+  let painted = 0;
+  const pending: TimeSpan[] = [];
+  for (const span of spans) {
+    if (span.start < start || span.start >= end) {
+      if (span.start >= end) pending.push(span);
+      continue;
+    }
+    const to = Math.min(span.end, end);
+    if (to > span.start) painted += to - span.start;
+  }
+  return { painted, pending };
+}
 
 function stateLabel(state: AvatarState): string {
   switch (state) {
@@ -212,17 +249,69 @@ export function OpenBotAvatarStage({ credit }: { credit?: ReactNode }) {
     let slow = 0;
     let raf = 0;
     let warmup = WARMUP_FRAMES;
+    let t0 = 0;
+    let paints: TimeSpan[] = [];
+    const tasks: TimeSpan[] = [];
+    // Subscribed after mountAvatar. The vendor clock measures every subscriber,
+    // then draws them in that order. t0 is this subscriber's measure, which is
+    // after the avatar's measure and before a draw. This draw runs after the
+    // avatar's draw. The avatar is the only subscriber registered before this
+    // one, so the span is that avatar's own paint.
+    const unsubscribe = subscribeFrames({
+      measure() {
+        t0 = performance.now();
+      },
+      draw() {
+        const end = performance.now();
+        const dt = end - t0;
+        if (dt > 0) paints.push({ start: t0, end });
+        // Warmup is still WARMUP_FRAMES on the first paint. The next paint of
+        // at least 1000 ms switches here. flushSync commits Flat before the
+        // browser can start another overdue software frame.
+        if (!document.hidden && warmup < WARMUP_FRAMES && dt >= STALL_CAP_MS) {
+          flushSync(() => {
+            setStall(line);
+            setFinish('flat');
+          });
+        }
+        return false;
+      },
+    });
+    let tasksObserved = false;
+    let observer: PerformanceObserver | null = null;
+    const noteTask = (entry: PerformanceEntry) => {
+      tasks.push({ start: entry.startTime, end: entry.startTime + entry.duration });
+    };
+    try {
+      observer = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) noteTask(entry);
+      });
+      observer.observe({ type: 'longtask', buffered: true });
+      tasksObserved = true;
+    } catch {
+      observer = null;
+    }
+    const drainTasks = () => {
+      if (!observer) return;
+      for (const entry of observer.takeRecords()) noteTask(entry);
+    };
     const resetClock = () => {
       slow = 0;
       last = performance.now();
+      paints = [];
     };
     const onVisibility = () => {
       if (document.visibilityState === 'visible') resetClock();
     };
     document.addEventListener('visibilitychange', onVisibility);
     const tick = (now: number) => {
-      const gap = now - last;
+      const gapStart = last;
+      const gap = now - gapStart;
       last = now;
+      drainTasks();
+      const folded = paintInGap(paints, gapStart, now);
+      paints = folded.pending;
+      const painted = folded.painted;
       if (document.hidden) {
         slow = 0;
         raf = requestAnimationFrame(tick);
@@ -231,24 +320,62 @@ export function OpenBotAvatarStage({ credit }: { credit?: ReactNode }) {
       if (warmup > 0) {
         warmup -= 1;
         slow = 0;
+        // The frame time is a few milliseconds before this frame's paint, so
+        // that paint is still pending. Leave it for the next check.
         raf = requestAnimationFrame(tick);
         return;
       }
-      if (gap > STALL_MS) {
-        slow += 1;
-        if (slow >= STALL_FRAMES) {
-          setStall(line);
-          setFinish('flat');
-          return;
+      let overlapped = false;
+      if (tasksObserved) {
+        for (const task of tasks) {
+          if (spanOverlaps(task, gapStart, now)) {
+            overlapped = true;
+            break;
+          }
+        }
+      }
+      const kept: TimeSpan[] = [];
+      for (const task of tasks) {
+        if (task.end > gapStart) kept.push(task);
+      }
+      tasks.length = 0;
+      for (const task of kept) tasks.push(task);
+      // Safari and Firefox have no long-task entries. Three slow frames in a
+      // row over 250 ms still drop, including three 400 ms JavaScript tasks.
+      // That matches main.
+      if (!tasksObserved) {
+        if (gap > STALL_MS) {
+          slow += 1;
+          if (slow >= STALL_FRAMES) {
+            setStall(line);
+            setFinish('flat');
+            return;
+          }
+        } else {
+          slow = 0;
         }
       } else {
-        slow = 0;
+        const ownPaint = gap > 0 && painted >= gap * PAINT_SHARE;
+        const quiet = !overlapped;
+        // An own paint under 40% that overlaps a long task does not count.
+        if (gap > STALL_MS && (ownPaint || quiet)) {
+          slow += 1;
+          if (slow >= STALL_FRAMES) {
+            setStall(line);
+            setFinish('flat');
+            return;
+          }
+        } else {
+          slow = 0;
+        }
       }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(raf);
+      unsubscribe();
+      observer?.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [compact, finish]);
