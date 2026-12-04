@@ -13,15 +13,14 @@ type Finish = 'flat' | 'fluffy' | 'glass';
 const FINISHES: readonly Finish[] = ['flat', 'fluffy', 'glass'];
 const GROUPS: readonly PresetGroup[] = ['Examples', 'More'];
 /**
- * Drop Fluffy or Glass to Flat after this many consecutive visible frames
- * that count as slow. 250 ms is 4 fps. A gap counts when it is over that
- * and either the avatar's own paint took at least PAINT_SHARE of it, or no
- * long task overlapped it. A busy page that is not painting the avatar does
- * not count. The clock's measure runs before every draw, so the paint is the
- * time between those two. The first frames are skipped so the shader compile
- * is not in the run. A hidden page does not count, and becoming visible again
- * resets the clock so the return gap is not a slow frame. A frame on time
- * clears the run.
+ * Slow frames count only when the avatar's own paint is at least 40% of the
+ * gap, or no long task overlapped that gap. 250 ms is 4 fps. One own paint of
+ * at least 1000 ms switches to Flat on that paint. That time is from measure()
+ * to draw(). Time the frame gap clips off does not change it.
+ * Browsers without long-task support use three slow frames in a row over 250 ms.
+ * The first frames are skipped so the shader compile is not in the run. A
+ * hidden page does not count, and becoming visible again resets the clock so
+ * the return gap is not a slow frame. A frame on time clears the run.
  */
 const STALL_MS = 250;
 const STALL_FRAMES = 3;
@@ -29,11 +28,7 @@ const STALL_FRAMES = 3;
 const WARMUP_FRAMES = 2;
 /** A gap this full of the avatar's paint counts even when that paint is a long task. */
 const PAINT_SHARE = 0.4;
-/**
- * One paint this long completes the run. Software graphics takes about two
- * seconds a frame, and waiting on three of those is most of half a minute
- * when a faster frame keeps clearing the run.
- */
+/** An own paint this long switches to Flat. Measured from measure() to draw(), not clipped to the gap. */
 const STALL_CAP_MS = 1000;
 
 interface TimeSpan {
@@ -61,6 +56,16 @@ function paintInGap(spans: readonly TimeSpan[], start: number, end: number): { p
     if (span.end > end) pending.push(span);
   }
   return { painted, pending };
+}
+
+/** Full measure-to-draw time of paints that touch the gap. The cap uses this, not the clipped overlap. */
+function rawPaintInGap(spans: readonly TimeSpan[], start: number, end: number): number {
+  let raw = 0;
+  for (const span of spans) {
+    if (span.end <= start || span.start >= end) continue;
+    raw += span.end - span.start;
+  }
+  return raw;
 }
 
 function stateLabel(state: AvatarState): string {
@@ -260,7 +265,16 @@ export function OpenBotAvatarStage({ credit }: { credit?: ReactNode }) {
       },
       draw() {
         const end = performance.now();
-        if (end > t0) paints.push({ start: t0, end });
+        const dt = end - t0;
+        if (dt > 0) paints.push({ start: t0, end });
+        // The watchdog tick runs after this draw, so warmup is still
+        // WARMUP_FRAMES on the first paint and one less on the second.
+        // A cap paint on that second software frame switches here, before
+        // another software frame starts.
+        if (!document.hidden && warmup < WARMUP_FRAMES && dt >= STALL_CAP_MS) {
+          setStall(line);
+          setFinish('flat');
+        }
         return false;
       },
     });
@@ -297,6 +311,7 @@ export function OpenBotAvatarStage({ credit }: { credit?: ReactNode }) {
       last = now;
       drainTasks();
       const folded = paintInGap(paints, gapStart, now);
+      const raw = rawPaintInGap(paints, gapStart, now);
       paints = folded.pending;
       const painted = folded.painted;
       if (document.hidden) {
@@ -325,19 +340,33 @@ export function OpenBotAvatarStage({ credit }: { credit?: ReactNode }) {
       }
       tasks.length = 0;
       for (const task of kept) tasks.push(task);
-      // Without long-task entries, only the avatar's paint counts, so foreign work cannot drop it.
-      const ownPaint = gap > 0 && painted >= gap * PAINT_SHARE;
-      const quiet = tasksObserved && !overlapped;
-      if (gap > STALL_MS && (ownPaint || quiet)) {
-        slow += 1;
-        if (ownPaint && painted >= STALL_CAP_MS) slow = STALL_FRAMES;
-        if (slow >= STALL_FRAMES) {
-          setStall(line);
-          setFinish('flat');
-          return;
+      // No long-task entries: three slow frames in a row over 250 ms.
+      if (!tasksObserved) {
+        if (gap > STALL_MS) {
+          slow += 1;
+          if (slow >= STALL_FRAMES) {
+            setStall(line);
+            setFinish('flat');
+            return;
+          }
+        } else {
+          slow = 0;
         }
       } else {
-        slow = 0;
+        const ownPaint = gap > 0 && painted >= gap * PAINT_SHARE;
+        const quiet = !overlapped;
+        // An own paint under 40% that overlaps a long task does not count.
+        if (gap > STALL_MS && (ownPaint || quiet)) {
+          slow += 1;
+          if (ownPaint && raw >= STALL_CAP_MS) slow = STALL_FRAMES;
+          if (slow >= STALL_FRAMES) {
+            setStall(line);
+            setFinish('flat');
+            return;
+          }
+        } else {
+          slow = 0;
+        }
       }
       raf = requestAnimationFrame(tick);
     };

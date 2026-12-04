@@ -153,7 +153,7 @@ export const ASSET_GAPS: Readonly<Record<string, readonly string[]>> = {
     'The card does not reflow for phone widths.',
     'The stage does not hold a second avatar.',
     'The six built-in states are the full set. The state row cannot grow past them, and a state defined in JSON is not supported.',
-    'Fluffy and Glass need WebGL2. Without it the body draws flat. On software WebGL the card starts on Flat, and pressing Fluffy or Glass can freeze the page for several seconds. On a real GPU the card starts on Fluffy. On either, if Fluffy or Glass is showing and three frames in a row take over 250 ms, the finish switches to Flat and the panel says so.',
+    'Fluffy and Glass need WebGL2. Without it the body draws flat. On software WebGL the card starts on Flat, and pressing Fluffy or Glass can freeze the page for several seconds. On a real GPU the card starts on Fluffy. Slow frames count only when the avatar\'s own paint is at least 40% of the gap, or no long task overlapped that gap. One own paint of at least 1000 ms, measured from measure() to draw(), switches to Flat on that paint. Time the frame gap clips off does not change it. Browsers without long-task support use three slow frames in a row over 250 ms. Two paints of at least 1000 ms right after choosing Fluffy or Glass switch to Flat in about 2.3 s. A hidden page does not count, and showing the page again resets the clock. A frame on time clears the run. The panel says so.',
     'Dragging the stage does not rotate the avatar.',
     'Checked in desktop Chrome only. Safari was not checked.',
   ],
