@@ -31,25 +31,33 @@ function expect(label, ok, detail) {
 
 async function findChrome() {
   if (process.env.CHROME_PATH && existsSync(process.env.CHROME_PATH)) return process.env.CHROME_PATH;
-  const system = ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find((path) =>
-    existsSync(path),
-  );
+  const system = [
+    '/usr/bin/google-chrome',
+    '/usr/bin/google-chrome-stable',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+  ].find((path) => existsSync(path));
   if (system) return system;
   const platform = detectBrowserPlatform();
   if (!platform) return null;
-  const cacheDir = join(root, 'node_modules/.cache/puppeteer');
-  const buildId = await resolveBuildId(Browser.CHROMEHEADLESSSHELL, platform, 'stable');
-  const executablePath = computeExecutablePath({
-    browser: Browser.CHROMEHEADLESSSHELL,
-    buildId,
-    cacheDir,
-    platform,
-  });
-  if (!existsSync(executablePath)) {
-    console.log(`open-bot-avatar stall: installing Chrome ${buildId}`);
-    await install({ browser: Browser.CHROMEHEADLESSSHELL, buildId, cacheDir, platform });
+  try {
+    const cacheDir = join(root, 'node_modules/.cache/puppeteer');
+    const buildId = await resolveBuildId(Browser.CHROMEHEADLESSSHELL, platform, 'stable');
+    const executablePath = computeExecutablePath({
+      browser: Browser.CHROMEHEADLESSSHELL,
+      buildId,
+      cacheDir,
+      platform,
+    });
+    if (!existsSync(executablePath)) {
+      console.log(`open-bot-avatar stall: installing Chrome ${buildId}`);
+      await install({ browser: Browser.CHROMEHEADLESSSHELL, buildId, cacheDir, platform });
+    }
+    return existsSync(executablePath) ? executablePath : null;
+  } catch (error) {
+    console.error(`FAIL open-bot-avatar stall: ${error instanceof Error ? error.message : String(error)}`);
+    return null;
   }
-  return existsSync(executablePath) ? executablePath : null;
 }
 
 /**
