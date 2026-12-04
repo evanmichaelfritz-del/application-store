@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { CARD_CSS } from './cardCss';
 import { COLOR_ROW, DEFAULT_PRESET_ID, PRESETS, presetById, type PresetGroup } from './presets';
-import { mountAvatar, type AvatarMaterial, type AvatarOptions, type MountedAvatar } from './vendor/core/dom';
+import { mountAvatar, subscribeFrames, type AvatarMaterial, type AvatarOptions, type MountedAvatar } from './vendor/core/dom';
 import { fluffy } from './vendor/core/dom/materials/fluffy';
 import { glass } from './vendor/core/dom/materials/glass';
 import { validateAvatar } from './vendor/core';
@@ -13,17 +13,55 @@ type Finish = 'flat' | 'fluffy' | 'glass';
 const FINISHES: readonly Finish[] = ['flat', 'fluffy', 'glass'];
 const GROUPS: readonly PresetGroup[] = ['Examples', 'More'];
 /**
- * Drop Fluffy or Glass to Flat after this many consecutive visible frames,
- * each slower than STALL_MS. 250 ms is 4 fps. The first frames are skipped
- * so the shader compile is not in the run. A hidden page does not count,
- * and becoming visible again resets the clock so the return gap is not a
- * slow frame. A frame on time clears the run. A slow paint still counts
- * when that paint is itself a long task.
+ * Drop Fluffy or Glass to Flat after this many consecutive visible frames
+ * that count as slow. 250 ms is 4 fps. A gap counts when it is over that
+ * and either the avatar's own paint took at least PAINT_SHARE of it, or no
+ * long task overlapped it. A busy page that is not painting the avatar does
+ * not count. The clock's measure runs before every draw, so the paint is the
+ * time between those two. The first frames are skipped so the shader compile
+ * is not in the run. A hidden page does not count, and becoming visible again
+ * resets the clock so the return gap is not a slow frame. A frame on time
+ * clears the run.
  */
 const STALL_MS = 250;
 const STALL_FRAMES = 3;
 /** Frames to ignore after Fluffy or Glass starts, covering the first paint. */
 const WARMUP_FRAMES = 2;
+/** A gap this full of the avatar's paint counts even when that paint is a long task. */
+const PAINT_SHARE = 0.4;
+/**
+ * One paint this long completes the run. Software graphics takes about two
+ * seconds a frame, and waiting on three of those is most of half a minute
+ * when a faster frame keeps clearing the run.
+ */
+const STALL_CAP_MS = 1000;
+
+interface TimeSpan {
+  start: number;
+  end: number;
+}
+
+function spanOverlaps(span: TimeSpan, start: number, end: number): boolean {
+  return span.start < end && span.end > start;
+}
+
+/** Paint time that falls inside the gap, and spans that still belong to a later one. */
+function paintInGap(spans: readonly TimeSpan[], start: number, end: number): { painted: number; pending: TimeSpan[] } {
+  let painted = 0;
+  const pending: TimeSpan[] = [];
+  for (const span of spans) {
+    if (span.end <= start) continue;
+    if (span.start >= end) {
+      pending.push(span);
+      continue;
+    }
+    const from = Math.max(span.start, start);
+    const to = Math.min(span.end, end);
+    if (to > from) painted += to - from;
+    if (span.end > end) pending.push(span);
+  }
+  return { painted, pending };
+}
 
 function stateLabel(state: AvatarState): string {
   switch (state) {
@@ -212,17 +250,55 @@ export function OpenBotAvatarStage({ credit }: { credit?: ReactNode }) {
     let slow = 0;
     let raf = 0;
     let warmup = WARMUP_FRAMES;
+    let t0 = 0;
+    let paints: TimeSpan[] = [];
+    const tasks: TimeSpan[] = [];
+    // After mountAvatar, so this measure is before any draw and this draw is after the avatar's.
+    const unsubscribe = subscribeFrames({
+      measure() {
+        t0 = performance.now();
+      },
+      draw() {
+        const end = performance.now();
+        if (end > t0) paints.push({ start: t0, end });
+        return false;
+      },
+    });
+    let tasksObserved = false;
+    let observer: PerformanceObserver | null = null;
+    const noteTask = (entry: PerformanceEntry) => {
+      tasks.push({ start: entry.startTime, end: entry.startTime + entry.duration });
+    };
+    try {
+      observer = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) noteTask(entry);
+      });
+      observer.observe({ type: 'longtask', buffered: true });
+      tasksObserved = true;
+    } catch {
+      observer = null;
+    }
+    const drainTasks = () => {
+      if (!observer) return;
+      for (const entry of observer.takeRecords()) noteTask(entry);
+    };
     const resetClock = () => {
       slow = 0;
       last = performance.now();
+      paints = [];
     };
     const onVisibility = () => {
       if (document.visibilityState === 'visible') resetClock();
     };
     document.addEventListener('visibilitychange', onVisibility);
     const tick = (now: number) => {
-      const gap = now - last;
+      const gapStart = last;
+      const gap = now - gapStart;
       last = now;
+      drainTasks();
+      const folded = paintInGap(paints, gapStart, now);
+      paints = folded.pending;
+      const painted = folded.painted;
       if (document.hidden) {
         slow = 0;
         raf = requestAnimationFrame(tick);
@@ -234,8 +310,27 @@ export function OpenBotAvatarStage({ credit }: { credit?: ReactNode }) {
         raf = requestAnimationFrame(tick);
         return;
       }
-      if (gap > STALL_MS) {
+      let overlapped = false;
+      if (tasksObserved) {
+        for (const task of tasks) {
+          if (spanOverlaps(task, gapStart, now)) {
+            overlapped = true;
+            break;
+          }
+        }
+      }
+      const kept: TimeSpan[] = [];
+      for (const task of tasks) {
+        if (task.end > gapStart) kept.push(task);
+      }
+      tasks.length = 0;
+      for (const task of kept) tasks.push(task);
+      // Without long-task entries, only the avatar's paint counts, so foreign work cannot drop it.
+      const ownPaint = gap > 0 && painted >= gap * PAINT_SHARE;
+      const quiet = tasksObserved && !overlapped;
+      if (gap > STALL_MS && (ownPaint || quiet)) {
         slow += 1;
+        if (ownPaint && painted >= STALL_CAP_MS) slow = STALL_FRAMES;
         if (slow >= STALL_FRAMES) {
           setStall(line);
           setFinish('flat');
@@ -249,6 +344,8 @@ export function OpenBotAvatarStage({ credit }: { credit?: ReactNode }) {
     raf = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(raf);
+      unsubscribe();
+      observer?.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [compact, finish]);
