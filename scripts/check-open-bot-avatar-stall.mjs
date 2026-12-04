@@ -22,6 +22,8 @@ const FLUFFY_LINE = 'Fluffy was too slow here, so the finish is Flat.';
 const GLASS_LINE = 'Glass was too slow here, so the finish is Flat.';
 /** Pinned to the chrome-headless-shell revision shipped with puppeteer-core 25.17. */
 const CHROME_BUILD_ID = '157.0.8103.50';
+/** SHA-256 of chrome-headless-shell-linux64.zip for that revision. */
+const CHROME_LINUX_SHA256 = '7bf0d41e424efd1d6281c4162993ab9dc5de92fac213c211614905a71c057d0f';
 const optionalBuild = process.env.VERCEL === '1';
 const failures = [];
 
@@ -33,21 +35,32 @@ function expect(label, ok, detail) {
   }
 }
 
-function chromeRuns(executablePath) {
+function chromeLaunchError(executablePath) {
+  if (!existsSync(executablePath)) return 'chrome-headless-shell is not installed';
   const version = spawnSync(executablePath, ['--version'], { encoding: 'utf8' });
-  return version.status === 0 && String(version.stdout || version.stderr).includes('Chrome');
+  const text = [version.stdout, version.stderr, version.error && version.error.message].filter(Boolean).join('\n').trim();
+  if (version.status === 0 && text.includes('Chrome')) return '';
+  return text || `chrome-headless-shell --version exited ${version.status}`;
 }
 
-async function installPinnedChrome(platform, cacheDir, executablePath) {
+async function installPinnedChrome(platform, cacheDir) {
+  const executablePath = computeExecutablePath({
+    browser: Browser.CHROMEHEADLESSSHELL,
+    buildId: CHROME_BUILD_ID,
+    cacheDir,
+    platform,
+  });
+  if (existsSync(executablePath)) return executablePath;
   let lastError = null;
-  for (let attempt = 0; attempt < 2 && !chromeRuns(executablePath); attempt += 1) {
+  for (let attempt = 0; attempt < 2 && !existsSync(executablePath); attempt += 1) {
     try {
-      console.log(`open-bot-avatar stall: installing chrome-headless-shell ${CHROME_BUILD_ID}`);
+      console.log(`open-bot-avatar stall: installing chrome-headless-shell ${CHROME_BUILD_ID} (${attempt + 1}/2)`);
       await install({
         browser: Browser.CHROMEHEADLESSSHELL,
         buildId: CHROME_BUILD_ID,
         cacheDir,
         platform,
+        expectedHash: platform === 'linux' ? CHROME_LINUX_SHA256 : undefined,
       });
     } catch (error) {
       lastError = error;
@@ -56,31 +69,40 @@ async function installPinnedChrome(platform, cacheDir, executablePath) {
       );
     }
   }
-  return lastError;
+  if (!existsSync(executablePath)) {
+    throw new Error(lastError instanceof Error ? lastError.message : 'Chrome download failed');
+  }
+  return executablePath;
 }
 
 async function findChrome() {
-  if (process.env.CHROME_PATH && existsSync(process.env.CHROME_PATH) && chromeRuns(process.env.CHROME_PATH)) {
-    return process.env.CHROME_PATH;
+  const onVercel = process.env.VERCEL === '1';
+  if (!onVercel) {
+    if (process.env.CHROME_PATH && chromeLaunchError(process.env.CHROME_PATH) === '') return process.env.CHROME_PATH;
+    const system = [
+      '/usr/bin/google-chrome',
+      '/usr/bin/google-chrome-stable',
+      '/usr/bin/chromium',
+      '/usr/bin/chromium-browser',
+    ].find((path) => chromeLaunchError(path) === '');
+    if (system) return system;
   }
-  const system = [
-    '/usr/bin/google-chrome',
-    '/usr/bin/google-chrome-stable',
-    '/usr/bin/chromium',
-    '/usr/bin/chromium-browser',
-  ].find((path) => existsSync(path) && chromeRuns(path));
-  if (system) return system;
   const platform = detectBrowserPlatform();
   if (!platform) return null;
   const cacheDir = join(root, 'node_modules/.cache/puppeteer');
-  const executablePath = computeExecutablePath({
-    browser: Browser.CHROMEHEADLESSSHELL,
-    buildId: CHROME_BUILD_ID,
-    cacheDir,
-    platform,
-  });
-  if (!chromeRuns(executablePath)) await installPinnedChrome(platform, cacheDir, executablePath);
-  return chromeRuns(executablePath) ? executablePath : null;
+  let executablePath;
+  try {
+    executablePath = await installPinnedChrome(platform, cacheDir);
+  } catch (error) {
+    console.error(`open-bot-avatar stall: ${error instanceof Error ? error.message : String(error)}`);
+    return null;
+  }
+  const launchError = chromeLaunchError(executablePath);
+  if (launchError) {
+    console.error(`open-bot-avatar stall: Chrome did not launch\n${launchError}`);
+    return null;
+  }
+  return executablePath;
 }
 
 /**
@@ -90,7 +112,16 @@ async function findChrome() {
  * holds three 350 ms gaps with no long task. `noLongTask` makes the
  * long-task observer throw.
  */
-function installHooks(reduced, skipReadback, initialDelays, schedule, noLongTask) {
+function installHooks(reduced, skipReadback, initialDelays, schedule, noLongTask, skew) {
+  // A frame callback's timestamp can land a few milliseconds before the paint
+  // that is still finishing. The skew reproduces that so a summed cap cannot hide.
+  window.__obaFrameSkew = skew || 0;
+  const nativeFrame = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = (callback) =>
+    nativeFrame((time) => {
+      const skewMs = window.__obaFrameSkew || 0;
+      callback(skewMs ? performance.now() - skewMs : time);
+    });
   if (noLongTask) {
     const Native = window.PerformanceObserver;
     window.PerformanceObserver = function PerformanceObserver(callback) {
@@ -169,7 +200,13 @@ function installHooks(reduced, skipReadback, initialDelays, schedule, noLongTask
       }
       if (skipReadback) return;
     }
-    return origDraw.call(this, source, ...rest);
+    const started = performance.now();
+    const result = origDraw.call(this, source, ...rest);
+    if (source && source.__obaGL) {
+      const dt = performance.now() - started;
+      if (dt >= 500) (window.__slowPaints || (window.__slowPaints = [])).push(Math.round(dt));
+    }
+    return result;
   };
 
   window.__obaDelays = Array.isArray(initialDelays) ? initialDelays.slice() : [];
@@ -429,7 +466,7 @@ async function jsTasks(page, count, ms) {
 function loadPaintInGap() {
   const source = readFileSync(join(root, 'src/demos/open-bot-avatar/Stage.tsx'), 'utf8');
   const start = source.indexOf('function paintInGap');
-  const end = source.indexOf('function rawPaintInGap');
+  const end = source.indexOf('function stateLabel');
   if (start < 0 || end < 0) return null;
   const body = source
     .slice(start, end)
@@ -442,13 +479,18 @@ function loadPaintInGap() {
 }
 
 const paintInGap = loadPaintInGap();
-const clipped = paintInGap ? paintInGap([{ start: 0, end: 1000 }], 20, 1000) : { painted: -1 };
+const clipped = paintInGap ? paintInGap([{ start: 20, end: 1000 }], 0, 500) : { painted: -1 };
 expect(
   'a paint is clipped to the frame gap',
-  clipped.painted === 980,
+  clipped.painted === 480,
   `painted ${clipped.painted}`,
 );
-
+const leaked = paintInGap ? paintInGap([{ start: 0, end: 500 }], 400, 900) : { painted: -1 };
+expect(
+  'a paint that started earlier does not leak into the next gap',
+  leaked.painted === 0,
+  `painted ${leaked.painted}`,
+);
 const chrome = await findChrome();
 if (!chrome) {
   if (optionalBuild) {
@@ -483,10 +525,16 @@ try {
 
   const natural = await open(browser, installHooks, false, false, [], false);
   const naturalCard = await waitFrames(natural, 8, (card) => dropped(card, FLUFFY_LINE));
+  const slowPaints = await natural.evaluate(() => window.__slowPaints || []);
   expect(
     'sustained software Fluffy paints drop to Flat',
     dropped(naturalCard, FLUFFY_LINE),
     JSON.stringify(naturalCard),
+  );
+  expect(
+    'software Fluffy drops on the second long paint',
+    slowPaints.length > 0 && slowPaints.length <= 2,
+    JSON.stringify(slowPaints),
   );
   await natural.close();
 
@@ -632,6 +680,86 @@ try {
   expect('showing the page drops a paint that was still open', fluffy(keptCard), JSON.stringify(keptCard));
   await kept.close();
 
+  async function fromStart(delays) {
+    const page = await open(browser, installHooks, false, true, delays, false, false, 30);
+    const card = await waitFrames(page, 10, (item) => dropped(item, FLUFFY_LINE));
+    await page.close();
+    return card;
+  }
+  expect('500 ms then 500 ms does not drop', fluffy(await fromStart([500, 500])), '500+500');
+  const pair = await open(browser, installHooks, false, true, [], false);
+  await waitFrames(pair, 6);
+  await pair.evaluate(() => {
+    window.__obaFrameSkew = 30;
+    window.__obaDelays = [500, 500];
+  });
+  const pairCard = await waitFrames(pair, 6, (card) => dropped(card, FLUFFY_LINE));
+  expect('500 ms then 500 ms after warmup does not drop', fluffy(pairCard), JSON.stringify(pairCard));
+  await pair.close();
+  expect('450 ms then 450 ms does not drop', fluffy(await fromStart([450, 450])), '450+450');
+  expect('809 ms then 403 ms at warmup does not drop', fluffy(await fromStart([809, 403])), '809+403');
+  expect('1500 ms then 400 ms does not drop', fluffy(await fromStart([1500, 400])), '1500+400');
+  expect('1500 ms then 400 ms then 400 ms does not drop', fluffy(await fromStart([1500, 400, 400])), '1500+400+400');
+  expect(
+    'the second 1000 ms paint after a pick drops',
+    dropped(await fromStart([1000, 1000]), FLUFFY_LINE),
+    '1000+1000',
+  );
+
+  const exact = await open(browser, installHooks, false, true, [], false);
+  await waitFrames(exact, 6);
+  await exact.evaluate(() => {
+    window.__obaDelays = [1000];
+  });
+  const exactCard = await waitFrames(exact, 2, (card) => dropped(card, FLUFFY_LINE));
+  expect('one 1000 ms paint drops within 2 frames', dropped(exactCard, FLUFFY_LINE), JSON.stringify(exactCard));
+  await exact.close();
+
+  const legacyReset = await open(browser, installHooks, false, true, [], false, true);
+  await waitFrames(legacyReset, 6);
+  if (fluffy(await readCard(legacyReset))) {
+    await jsTasks(legacyReset, 2, 400);
+    await legacyReset.evaluate(
+      () =>
+        new Promise((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(resolve));
+        }),
+    );
+    await jsTasks(legacyReset, 2, 400);
+    const resetCard = await waitFrames(legacyReset, 4, (card) => dropped(card, FLUFFY_LINE));
+    expect('an on-time frame clears a no-long-task run', fluffy(resetCard), JSON.stringify(resetCard));
+  } else {
+    expect('an on-time frame clears a no-long-task run', false, JSON.stringify(await readCard(legacyReset)));
+  }
+  await legacyReset.close();
+
+  const glassWarm = await open(browser, installHooks, false, true, [], false);
+  await waitFrames(glassWarm, 6);
+  const glassDone = await glassWarm.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const button = document.querySelector('[data-testid="oba-material-glass"]');
+        if (button) button.click();
+        window.__obaDelays = [400, 400];
+        let left = 8;
+        const step = () => {
+          requestAnimationFrame(() => {
+            left -= 1;
+            if (left > 0) step();
+            else resolve(window.__obaDelaysDone || 0);
+          });
+        };
+        step();
+      }),
+  );
+  const glassWarmCard = await readCard(glassWarm);
+  expect(
+    'two 400 ms paints right after Glass do not drop',
+    glassWarmCard.finish === 'glass' && glassWarmCard.stall === null && glassDone >= 2,
+    JSON.stringify({ ...glassWarmCard, glassDone }),
+  );
+  await glassWarm.close();
+
   const glass = await open(browser, installHooks, false, true, [], false);
   await waitFrames(glass, 6);
   await glass.click('[data-testid="oba-material-glass"]');
@@ -642,6 +770,29 @@ try {
   const glassCard = await waitFrames(glass, 8, (card) => dropped(card, GLASS_LINE));
   expect('three slow Glass paints drop to Flat', dropped(glassCard, GLASS_LINE), JSON.stringify(glassCard));
   await glass.close();
+
+  const stageSource = readFileSync(join(root, 'src/demos/open-bot-avatar/Stage.tsx'), 'utf8');
+  expect(
+    'the stall subscriber unsubscribes',
+    stageSource.includes('cancelAnimationFrame(raf);\n      unsubscribe();'),
+    'cleanup',
+  );
+  expect(
+    'a long paint commits before the next frame',
+    stageSource.includes('flushSync(() => {\n            setStall(line);\n            setFinish(\'flat\');'),
+    'flushSync',
+  );
+  expect(
+    'warmup clears recorded paints',
+    /if \(warmup > 0\) \{\n        warmup -= 1;\n        slow = 0;\n        paints = \[\];/.test(stageSource),
+    'warmup paints',
+  );
+  expect(
+    'showing the page clears recorded paints',
+    /const resetClock = \(\) => \{\n      slow = 0;\n      last = performance\.now\(\);\n      paints = \[\];/.test(stageSource),
+    'reset paints',
+  );
+  expect('a gap does not sum paints', !stageSource.includes('raw >= STALL_CAP_MS'), 'tick sum');
 } catch (error) {
   expect('stall check finished', false, error instanceof Error ? error.stack ?? error.message : String(error));
 } finally {

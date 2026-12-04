@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { CARD_CSS } from './cardCss';
 import { COLOR_ROW, DEFAULT_PRESET_ID, PRESETS, presetById, type PresetGroup } from './presets';
 import { mountAvatar, subscribeFrames, type AvatarMaterial, type AvatarOptions, type MountedAvatar } from './vendor/core/dom';
@@ -13,14 +14,17 @@ type Finish = 'flat' | 'fluffy' | 'glass';
 const FINISHES: readonly Finish[] = ['flat', 'fluffy', 'glass'];
 const GROUPS: readonly PresetGroup[] = ['Examples', 'More'];
 /**
- * Slow frames count only when the avatar's own paint is at least 40% of the
- * gap, or no long task overlapped that gap. 250 ms is 4 fps. One own paint of
- * at least 1000 ms switches to Flat on that paint. That time is from measure()
- * to draw(). Time the frame gap clips off does not change it.
- * Browsers without long-task support use three slow frames in a row over 250 ms.
- * The first frames are skipped so the shader compile is not in the run. A
- * hidden page does not count, and becoming visible again resets the clock so
- * the return gap is not a slow frame. A frame on time clears the run.
+ * If Fluffy or Glass is showing, a frame over 250 ms counts only when the
+ * avatar's own paint is at least 40% of that frame, or when no other long
+ * work overlapped it. Three counted frames in a row switch the finish to
+ * Flat, and the first two frames after Fluffy or Glass is chosen are skipped.
+ * One own paint of at least 1000 ms switches the finish to Flat on that paint,
+ * using the full paint time, not only the part that falls inside the frame.
+ * Right after Fluffy or Glass is chosen, the first such paint is skipped and
+ * the next one switches. Browsers that cannot see other long work on the page
+ * use three slow frames in a row over 250 ms instead. A hidden page does not
+ * count, and showing the page again resets the clock. A frame on time clears
+ * the run.
  */
 const STALL_MS = 250;
 const STALL_FRAMES = 3;
@@ -40,32 +44,22 @@ function spanOverlaps(span: TimeSpan, start: number, end: number): boolean {
   return span.start < end && span.end > start;
 }
 
-/** Paint time that falls inside the gap, and spans that still belong to a later one. */
+/**
+ * Clipped time of paints that start inside the gap. A paint that started
+ * earlier does not leak in, and a paint is not counted again in the next gap.
+ */
 function paintInGap(spans: readonly TimeSpan[], start: number, end: number): { painted: number; pending: TimeSpan[] } {
   let painted = 0;
   const pending: TimeSpan[] = [];
   for (const span of spans) {
-    if (span.end <= start) continue;
-    if (span.start >= end) {
-      pending.push(span);
+    if (span.start < start || span.start >= end) {
+      if (span.start >= end) pending.push(span);
       continue;
     }
-    const from = Math.max(span.start, start);
     const to = Math.min(span.end, end);
-    if (to > from) painted += to - from;
-    if (span.end > end) pending.push(span);
+    if (to > span.start) painted += to - span.start;
   }
   return { painted, pending };
-}
-
-/** Full measure-to-draw time of paints that touch the gap. The cap uses this, not the clipped overlap. */
-function rawPaintInGap(spans: readonly TimeSpan[], start: number, end: number): number {
-  let raw = 0;
-  for (const span of spans) {
-    if (span.end <= start || span.start >= end) continue;
-    raw += span.end - span.start;
-  }
-  return raw;
 }
 
 function stateLabel(state: AvatarState): string {
@@ -258,7 +252,11 @@ export function OpenBotAvatarStage({ credit }: { credit?: ReactNode }) {
     let t0 = 0;
     let paints: TimeSpan[] = [];
     const tasks: TimeSpan[] = [];
-    // After mountAvatar, so this measure is before any draw and this draw is after the avatar's.
+    // Subscribed after mountAvatar. The vendor clock measures every subscriber,
+    // then draws them in that order. t0 is this subscriber's measure, which is
+    // after the avatar's measure and before a draw. This draw runs after the
+    // avatar's draw. The avatar is the only subscriber registered before this
+    // one, so the span is that avatar's own paint.
     const unsubscribe = subscribeFrames({
       measure() {
         t0 = performance.now();
@@ -267,13 +265,14 @@ export function OpenBotAvatarStage({ credit }: { credit?: ReactNode }) {
         const end = performance.now();
         const dt = end - t0;
         if (dt > 0) paints.push({ start: t0, end });
-        // The watchdog tick runs after this draw, so warmup is still
-        // WARMUP_FRAMES on the first paint and one less on the second.
-        // A cap paint on that second software frame switches here, before
-        // another software frame starts.
+        // Warmup is still WARMUP_FRAMES on the first paint. The next paint of
+        // at least 1000 ms switches here. flushSync commits Flat before the
+        // browser can start another overdue software frame.
         if (!document.hidden && warmup < WARMUP_FRAMES && dt >= STALL_CAP_MS) {
-          setStall(line);
-          setFinish('flat');
+          flushSync(() => {
+            setStall(line);
+            setFinish('flat');
+          });
         }
         return false;
       },
@@ -311,7 +310,6 @@ export function OpenBotAvatarStage({ credit }: { credit?: ReactNode }) {
       last = now;
       drainTasks();
       const folded = paintInGap(paints, gapStart, now);
-      const raw = rawPaintInGap(paints, gapStart, now);
       paints = folded.pending;
       const painted = folded.painted;
       if (document.hidden) {
@@ -322,6 +320,7 @@ export function OpenBotAvatarStage({ credit }: { credit?: ReactNode }) {
       if (warmup > 0) {
         warmup -= 1;
         slow = 0;
+        paints = [];
         raf = requestAnimationFrame(tick);
         return;
       }
@@ -340,7 +339,9 @@ export function OpenBotAvatarStage({ credit }: { credit?: ReactNode }) {
       }
       tasks.length = 0;
       for (const task of kept) tasks.push(task);
-      // No long-task entries: three slow frames in a row over 250 ms.
+      // Safari and Firefox have no long-task entries. Three slow frames in a
+      // row over 250 ms still drop, including three 400 ms JavaScript tasks.
+      // That matches main.
       if (!tasksObserved) {
         if (gap > STALL_MS) {
           slow += 1;
@@ -358,7 +359,6 @@ export function OpenBotAvatarStage({ credit }: { credit?: ReactNode }) {
         // An own paint under 40% that overlaps a long task does not count.
         if (gap > STALL_MS && (ownPaint || quiet)) {
           slow += 1;
-          if (ownPaint && raw >= STALL_CAP_MS) slow = STALL_FRAMES;
           if (slow >= STALL_FRAMES) {
             setStall(line);
             setFinish('flat');
