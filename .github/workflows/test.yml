@@ -1,0 +1,40 @@
+name: test
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          # .nvmrc is 20. puppeteer-core 25.17, which the stall check imports,
+          # requires Node >= 22.12. Node 22 is what actually launches Chrome.
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/cache@v4
+        with:
+          path: node_modules/.cache/puppeteer
+          key: chrome-headless-shell-157.0.8103.50-${{ runner.os }}
+      - name: Install libraries for the pinned headless shell
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 \
+            libcups2t64 libdrm2 libgbm1 libnspr4 libnss3 libxcomposite1 \
+            libxdamage1 libxfixes3 libxkbcommon0 libxrandr2 libxshmfence1 \
+            || sudo apt-get install -y --no-install-recommends \
+              libasound2 libatk-bridge2.0-0 libatk1.0-0 libatspi2.0-0 \
+              libcups2 libdrm2 libgbm1 libnspr4 libnss3 libxcomposite1 \
+              libxdamage1 libxfixes3 libxkbcommon0 libxrandr2 libxshmfence1
+      - run: npm test
