@@ -1,12 +1,8 @@
 import { promptFor } from '@/src/agentPrompts';
 import { isDownloadSkill, TRANSITIONS, type TransitionItem } from '@/src/catalog';
 import { composePreviewDocument, copyTextFor, embedGooeyFont, prefetchGooeyFont, previewDocumentParts } from '@/src/closedNetwork/previewSources';
-import {
-  loadPublicPrompt,
-  loadYogeshOrbCreatorPrompt,
-  loadYogeshThinkingOrbsPrompt,
-  reloadPublicPrompt,
-} from '@/src/demos/yogesh-thinking-orbs/loadPrompt';
+import { loadPublicPrompt, reloadPublicPrompt } from '@/src/demos/yogesh-thinking-orbs/loadPrompt';
+import { publicPromptPath } from '@/src/publicPrompts';
 
 export type CodeKind = 'html' | 'css' | 'script';
 
@@ -62,34 +58,13 @@ export function prefetchCopyCss(id: string): void {
  * Hand-written sheets live in public/prompts. Every other asset reads promptFor.
  */
 export function loadAssetPrompt(id: string): Promise<string> {
-  if (id === 'yogesh-thinking-orbs') return loadYogeshThinkingOrbsPrompt();
-  if (id === 'yogesh-orb-creator') return loadYogeshOrbCreatorPrompt();
-  if (id === 'border-beam') return loadPublicPrompt('/prompts/border-beam.md');
-  if (id === 'liquid-metal') return loadPublicPrompt('/prompts/liquid-metal.md');
-  if (id === 'gooey') return loadPublicPrompt('/prompts/gooey.md');
-  if (id === 'drag-drop-physics') return loadPublicPrompt('/prompts/drag-drop-physics.md');
-  if (id === 'spacing-tuner') return loadPublicPrompt('/prompts/spacing-tuner.md');
-  if (id === 'image-generation-loader') return loadPublicPrompt('/prompts/image-generation-loader.md');
-  if (id === 'stageshow') return loadPublicPrompt('/prompts/stageshow.md');
-  if (id === 'glisse') return loadPublicPrompt('/prompts/glisse.md');
-  if (id === 'open-bot-avatar') return loadPublicPrompt('/prompts/open-bot-avatar.md');
+  const path = publicPromptPath(id);
+  if (path) return loadPublicPrompt(path);
   return Promise.resolve(promptFor(id));
 }
 
 export function promptIsLazy(id: string): boolean {
-  return (
-    id === 'yogesh-thinking-orbs' ||
-    id === 'yogesh-orb-creator' ||
-    id === 'border-beam' ||
-    id === 'liquid-metal' ||
-    id === 'gooey' ||
-    id === 'drag-drop-physics' ||
-    id === 'spacing-tuner' ||
-    id === 'image-generation-loader' ||
-    id === 'stageshow' ||
-    id === 'glisse' ||
-    id === 'open-bot-avatar'
-  );
+  return publicPromptPath(id) !== undefined;
 }
 
 const PARITY_SCRIPT: Record<string, string> = {
