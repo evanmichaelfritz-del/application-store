@@ -126,19 +126,48 @@ for (const dir of [join(root, 'src/demos'), join(root, 'public/prompts')]) {
   for (const file of files) handwritten.add(readFileSync(file, 'utf8'));
 }
 
-const publicPrompt = {
-  'yogesh-thinking-orbs': readFileSync(join(root, 'public/prompts/yogesh-thinking-orbs.md'), 'utf8'),
-  'yogesh-orb-creator': readFileSync(join(root, 'public/prompts/yogesh-orb-creator.md'), 'utf8'),
-  'border-beam': readFileSync(join(root, 'public/prompts/border-beam.md'), 'utf8'),
-  'liquid-metal': readFileSync(join(root, 'public/prompts/liquid-metal.md'), 'utf8'),
-  gooey: readFileSync(join(root, 'public/prompts/gooey.md'), 'utf8'),
-  'drag-drop-physics': readFileSync(join(root, 'public/prompts/drag-drop-physics.md'), 'utf8'),
-  'spacing-tuner': readFileSync(join(root, 'public/prompts/spacing-tuner.md'), 'utf8'),
-  'image-generation-loader': readFileSync(join(root, 'public/prompts/image-generation-loader.md'), 'utf8'),
-  stageshow: readFileSync(join(root, 'public/prompts/stageshow.md'), 'utf8'),
-  glisse: readFileSync(join(root, 'public/prompts/glisse.md'), 'utf8'),
-  'open-bot-avatar': readFileSync(join(root, 'public/prompts/open-bot-avatar.md'), 'utf8'),
-};
+const promptDir = join(root, 'public/prompts');
+const publicPrompt = {};
+for (const name of readdirSync(promptDir)) {
+  if (!name.endsWith('.md')) continue;
+  publicPrompt[name.slice(0, -3)] = readFileSync(join(promptDir, name), 'utf8');
+}
+
+/**
+ * One map feeds the card and the showcase. A second list is how glisse and the
+ * yogesh sheets were left out of a copy. The directory is the source.
+ */
+const mapHits = [];
+const mapSource = readFileSync(join(root, 'src/publicPrompts.ts'), 'utf8');
+const promptPaths = {};
+for (const match of mapSource.matchAll(/^\s+'([^']+)': '([^']*)',$/gm)) promptPaths[match[1]] = match[2];
+const dirIds = Object.keys(publicPrompt).sort();
+const mapIds = Object.keys(promptPaths).sort();
+if (dirIds.join('\n') !== mapIds.join('\n')) {
+  const missing = dirIds.filter((id) => !(id in promptPaths));
+  const extra = mapIds.filter((id) => !(id in publicPrompt));
+  mapHits.push(
+    `PUBLIC_PROMPT_PATHS does not match public/prompts. Missing: ${missing.join(', ') || '(none)'}. Extra: ${extra.join(', ') || '(none)'}. Add the file to src/publicPrompts.ts. Do not add another list in assetCopy.ts, generate.ts, or check-prompts.mjs.`,
+  );
+}
+for (const id of mapIds) {
+  if (promptPaths[id] !== `/prompts/${id}.md`) mapHits.push(`${id}: PUBLIC_PROMPT_PATHS must be /prompts/${id}.md`);
+}
+for (const rel of [
+  'src/library/assetCopy.ts',
+  'src/showcase/generate.ts',
+  'src/demos/yogesh-thinking-orbs/loadPrompt.ts',
+]) {
+  const source = readFileSync(join(root, rel), 'utf8');
+  if (source.includes("'/prompts/") || source.includes('"/prompts/')) {
+    mapHits.push(`${rel} still lists a prompt path. Read publicPromptPath from src/publicPrompts.ts.`);
+  }
+  if (!source.includes('publicPrompts')) mapHits.push(`${rel} does not import src/publicPrompts.ts`);
+}
+if (mapHits.length) {
+  for (const line of mapHits) console.error(line);
+  process.exit(1);
+}
 
 function missingSections(text) {
   return SECTIONS.filter((section) => !section.pattern.test(text)).map((section) => section.label);
@@ -275,7 +304,9 @@ for (const item of generatedPrompts) {
   const generated = item.prompt;
   const text = generated || publicPrompt[item.id] || '';
   if (!text) {
-    warnings.push(`${item.id}: no prompt text`);
+    hits.push(
+      `${item.id}: no prompt text. Add public/prompts/${item.id}.md to src/publicPrompts.ts, or a generated prompt.`,
+    );
     continue;
   }
   const hand = !generated || handwritten.has(generated);
