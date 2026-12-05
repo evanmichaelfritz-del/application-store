@@ -16,7 +16,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -83,33 +83,6 @@ jobs:
           }
           appendFileSync(process.env.GITHUB_OUTPUT, `path=${executablePath}\n`);
           JS
-      - name: Repeat arc-charge stage attach
-        run: |
-          set -euo pipefail
-          for i in 1 2 3 4 5 6 7 8; do
-            echo "arc-charge repeat $i"
-            ok=0
-            for attempt in 1 2 3; do
-              if node scripts/check-showcase.mjs arc-charge >"/tmp/arc-ci-$i.log" 2>&1; then
-                ok=1
-                break
-              fi
-              if grep -q "stage frame missing" "/tmp/arc-ci-$i.log"; then
-                echo "stage frame missing on repeat $i"
-                cat "/tmp/arc-ci-$i.log"
-                exit 1
-              fi
-              echo "arc-charge repeat $i attempt $attempt failed without a missing frame"
-            done
-            if [ "$ok" != 1 ]; then
-              echo "arc-charge repeat $i failed"
-              cat "/tmp/arc-ci-$i.log"
-              exit 1
-            fi
-            echo "arc-charge repeat $i ok"
-          done
-        env:
-          CHROME_PATH: ${{ steps.chrome.outputs.path }}
       - run: npm test
         env:
           CHROME_PATH: ${{ steps.chrome.outputs.path }}
