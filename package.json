@@ -59,7 +59,7 @@
     "postinstall": "npx setup-skia-web public && node scripts/build-skia-showcase.mjs && node scripts/build-glisse-document.mjs && node scripts/build-open-bot-avatar-document.mjs"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12"
   },
   "private": true
 }

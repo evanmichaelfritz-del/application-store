@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: test-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -17,12 +21,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          # .nvmrc is 20. puppeteer-core 25.17, which the stall check imports,
-          # requires Node >= 22.12. Node 22 is what actually launches Chrome.
-          node-version: 22
+          node-version-file: .nvmrc
           cache: npm
       - run: npm ci
       - uses: actions/cache@v4
+        id: chrome-cache
         with:
           path: node_modules/.cache/puppeteer
           key: chrome-headless-shell-157.0.8103.50-${{ runner.os }}
@@ -37,4 +40,48 @@ jobs:
               libasound2 libatk-bridge2.0-0 libatk1.0-0 libatspi2.0-0 \
               libcups2 libdrm2 libgbm1 libnspr4 libnss3 libxcomposite1 \
               libxdamage1 libxfixes3 libxkbcommon0 libxrandr2 libxshmfence1
+      - name: Pin chrome-headless-shell
+        id: chrome
+        run: |
+          echo "chrome-cache-hit=${{ steps.chrome-cache.outputs.cache-hit }}"
+          node --input-type=module <<'JS'
+          import { spawnSync } from 'node:child_process';
+          import { appendFileSync, existsSync } from 'node:fs';
+          import { Browser, computeExecutablePath, detectBrowserPlatform, install } from '@puppeteer/browsers';
+
+          const buildId = '157.0.8103.50';
+          const expectedHash = '7bf0d41e424efd1d6281c4162993ab9dc5de92fac213c211614905a71c057d0f';
+          const cacheDir = 'node_modules/.cache/puppeteer';
+          const platform = detectBrowserPlatform();
+          if (!platform) {
+            console.error('no browser platform');
+            process.exit(1);
+          }
+          const executablePath = computeExecutablePath({
+            browser: Browser.CHROMEHEADLESSSHELL,
+            buildId,
+            cacheDir,
+            platform,
+          });
+          if (!existsSync(executablePath)) {
+            await install({
+              browser: Browser.CHROMEHEADLESSSHELL,
+              buildId,
+              cacheDir,
+              platform,
+              expectedHash: platform === 'linux' ? expectedHash : undefined,
+            });
+          }
+          const version = spawnSync(executablePath, ['--version'], { encoding: 'utf8' });
+          const text = `${version.stdout || ''}${version.stderr || ''}`.trim();
+          console.log(`chrome-path ${executablePath}`);
+          console.log(`chrome-version ${text}`);
+          if (version.status !== 0 || !text.includes(buildId)) {
+            console.error('pinned chrome-headless-shell did not launch');
+            process.exit(1);
+          }
+          appendFileSync(process.env.GITHUB_OUTPUT, `path=${executablePath}\n`);
+          JS
       - run: npm test
+        env:
+          CHROME_PATH: ${{ steps.chrome.outputs.path }}

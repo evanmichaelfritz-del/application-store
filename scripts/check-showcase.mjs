@@ -384,20 +384,43 @@ async function openFile(page, file) {
   };
 }
 
+const STAGE_FRAME_BUDGET_MS = 20000;
+
+async function attachedStageFrame(page) {
+  const handle = await page.$('#stage');
+  if (handle) {
+    const direct = await handle.contentFrame();
+    if (direct) return direct;
+  }
+  for (const candidate of page.frames()) {
+    if (candidate === page.mainFrame()) continue;
+    const owner = await candidate.frameElement().catch(() => null);
+    if (!owner) continue;
+    const isStage = await owner.evaluate((el) => el.id === 'stage').catch(() => false);
+    if (isStage) return candidate;
+  }
+  return null;
+}
+
 async function stageFrame(page) {
-  await page.waitForSelector('#stage');
-  for (let attempt = 0; attempt < 40; attempt += 1) {
-    const handle = await page.$('#stage');
-    const frame = handle ? await handle.contentFrame() : null;
+  await page.waitForSelector('#stage', { timeout: STAGE_FRAME_BUDGET_MS });
+  // The stage iframe is sandboxed. contentFrame() often stays null for a
+  // moment after srcdoc is assigned, and on a busy runner that moment is
+  // longer than a short poll. Wait out the budget, then fail. A frame that
+  // never attaches still fails.
+  const deadline = Date.now() + STAGE_FRAME_BUDGET_MS;
+  while (Date.now() < deadline) {
+    const frame = await attachedStageFrame(page);
     if (frame) {
       try {
-        await frame.waitForSelector('body', { timeout: 1000 });
+        const remaining = Math.max(200, deadline - Date.now());
+        await frame.waitForSelector('body', { timeout: Math.min(2000, remaining) });
         return frame;
       } catch {
-        /* the srcdoc frame is still attaching */
+        /* srcdoc is still attaching */
       }
     }
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, 100));
   }
   throw new Error('stage frame missing');
 }
