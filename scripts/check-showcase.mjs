@@ -446,7 +446,8 @@ async function exercise(page) {
     const range = document.querySelector('input[type="range"]');
     if (range && !range.disabled) {
       const before = range.value;
-      range.value = String(Number(range.max) / 2);
+      const half = String((Number(range.min) + Number(range.max)) / 2);
+      range.value = before === half ? String(Number(range.min)) : half;
       range.dispatchEvent(new Event('input', { bubbles: true }));
       range.dispatchEvent(new Event('change', { bubbles: true }));
       return { kind: 'range', moved: range.value !== before };

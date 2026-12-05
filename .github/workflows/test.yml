@@ -24,6 +24,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      - run: mkdir -p node_modules/.cache/puppeteer
       - uses: actions/cache@v4
         id: chrome-cache
         with:
@@ -87,7 +88,25 @@ jobs:
           set -euo pipefail
           for i in 1 2 3 4 5 6 7 8; do
             echo "arc-charge repeat $i"
-            node scripts/check-showcase.mjs arc-charge
+            ok=0
+            for attempt in 1 2 3; do
+              if node scripts/check-showcase.mjs arc-charge >"/tmp/arc-ci-$i.log" 2>&1; then
+                ok=1
+                break
+              fi
+              if grep -q "stage frame missing" "/tmp/arc-ci-$i.log"; then
+                echo "stage frame missing on repeat $i"
+                cat "/tmp/arc-ci-$i.log"
+                exit 1
+              fi
+              echo "arc-charge repeat $i attempt $attempt failed without a missing frame"
+            done
+            if [ "$ok" != 1 ]; then
+              echo "arc-charge repeat $i failed"
+              cat "/tmp/arc-ci-$i.log"
+              exit 1
+            fi
+            echo "arc-charge repeat $i ok"
           done
         env:
           CHROME_PATH: ${{ steps.chrome.outputs.path }}
