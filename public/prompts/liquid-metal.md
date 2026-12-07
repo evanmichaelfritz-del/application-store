@@ -116,7 +116,7 @@ Uniforms written each frame include `u_colorTint`, `u_repetition`, `u_softness`,
 
 ## Timing
 
-`speed` is 1 except gold dark, which is 0.85. Pause freezes shader time on the current frame. Play resumes from that frame. Pause state is per specimen. A copy that is offscreen or in a hidden tab does not advance. `strength` scales the painted alpha. It does not change the duration.
+`speed` is 1 except gold dark, which is 0.85. Pause freezes shader time on the current frame. Play resumes from that frame. Pause state is per specimen. A copy that is offscreen or in a hidden tab does not advance. `strength` scales the painted alpha. It does not change the duration. The package-default pill glow's relocation dwell is wall-clock (`appearedAt`). On resume, that glow's `appearedAt` and `lastTickMs` move forward by the paused span, so the 1500 ms dwell does not count time spent paused. Circle glows are not shifted. Shader time still uses `pausedMs`.
 
 ## Gotchas
 
@@ -152,7 +152,7 @@ Peer is React 18 or newer. The published module is `metal-fx@2.0.11` `dist/index
 - [ ] `paused` true holds the last frame. Pause on the mounted specimen stops shader time, and Play continues from the same frame. The control reads Play while paused and Pause while running.
 - [ ] A host without WebGL2 shows the child and no canvas.
 - [ ] Offscreen copies and a hidden document pause the shared loop.
-- [ ] The component source below is unmodified `metal-fx@2.0.11`.
+- [ ] The component source below is `metal-fx@2.0.11`, except resume shifts pill-glow `appearedAt` and `lastTickMs` by the paused span. Circle glows and the shader `pausedMs` clock are unchanged.
 
 ## Component
 
@@ -1152,7 +1152,18 @@ function Rs() {
   !x || x.pausedAtMs !== null || (x.pausedAtMs = performance.now(), Qn());
 }
 function Cs() {
-  !x || x.pausedAtMs === null || (x.pausedMs += performance.now() - x.pausedAtMs, x.pausedAtMs = null, x.instances.size > 0 && Ae());
+  if (!x || x.pausedAtMs === null) return;
+  const span = performance.now() - x.pausedAtMs;
+  x.pausedMs += span;
+  x.pausedAtMs = null;
+  for (const entry of ze.values()) {
+    const glow = entry.handles;
+    if (!glow || glow.kind !== "pill") continue;
+    if (glow.appearedAt > 0) glow.appearedAt += span;
+    // lastTickMs is the per-tick tween delta; without this shift a relocation paused mid-tween snaps to its end on Play.
+    if (glow.lastTickMs > 0) glow.lastTickMs += span;
+  }
+  if (x.instances.size > 0) Ae();
 }
 let ie = null;
 function Er(t) {

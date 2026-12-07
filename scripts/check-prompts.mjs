@@ -6,7 +6,7 @@
  * hand-written. Those files stay frozen, so banned words and missing sections in
  * them are printed and do not fail this check.
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -402,6 +402,52 @@ for (const item of PACKAGE_SOURCE) {
 console.log(`license hits: ${licenseHits.length}`);
 if (licenseHits.length) {
   for (const line of licenseHits) console.error(`  ${line}`);
+  process.exit(1);
+}
+
+/**
+ * The liquid-metal Copy prompt's Component fence is the patched metal-fx
+ * bundle. A pristine install (postinstall skipped) must fail here.
+ */
+const DWELL_MARKER = 'appearedAt += span';
+const metalEsPath = join(root, 'node_modules/metal-fx/dist/index.es.js');
+const metalPromptPath = join(root, 'public/prompts/liquid-metal.md');
+const dwellHits = [];
+
+function componentFence(text) {
+  const heading = text.search(/^## Component\b/m);
+  if (heading < 0) return null;
+  const slice = text.slice(heading);
+  const open = slice.match(/```(?:js|javascript|tsx)\n/);
+  if (!open || open.index == null) return null;
+  const start = open.index + open[0].length;
+  const end = slice.indexOf('\n```', start);
+  if (end < 0) return null;
+  return slice.slice(start, end);
+}
+
+if (!existsSync(metalEsPath)) {
+  dwellHits.push('liquid-metal: metal-fx is not installed (node_modules/metal-fx/dist/index.es.js is missing). Run npm install.');
+} else {
+  const dist = readFileSync(metalEsPath, 'utf8');
+  if (!dist.includes(DWELL_MARKER)) {
+    dwellHits.push(
+      'liquid-metal: node_modules/metal-fx/dist/index.es.js is missing the dwell patch (appearedAt += span). The postinstall patch did not ship.',
+    );
+  }
+  const fence = componentFence(readFileSync(metalPromptPath, 'utf8'));
+  if (fence == null) {
+    dwellHits.push('liquid-metal: public/prompts/liquid-metal.md Component fence is missing.');
+  } else if (fence !== dist) {
+    dwellHits.push(
+      'liquid-metal: the Component fence in public/prompts/liquid-metal.md is not byte-for-byte node_modules/metal-fx/dist/index.es.js.',
+    );
+  }
+}
+
+console.log(`dwell hits: ${dwellHits.length}`);
+if (dwellHits.length) {
+  for (const line of dwellHits) console.error(`  ${line}`);
   process.exit(1);
 }
 
