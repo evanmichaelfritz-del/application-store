@@ -1160,6 +1160,7 @@ function Cs() {
     const glow = entry.handles;
     if (!glow || glow.kind !== "pill") continue;
     if (glow.appearedAt > 0) glow.appearedAt += span;
+    // lastTickMs is the per-tick tween delta; without this shift a relocation paused mid-tween snaps to its end on Play.
     if (glow.lastTickMs > 0) glow.lastTickMs += span;
   }
   if (x.instances.size > 0) Ae();
