@@ -7,26 +7,13 @@ import { previewControl } from '@/src/library/assetMeta';
 import { facetLine } from '@/src/library/taxonomy';
 import { showcaseLater } from '@/src/showcase/later';
 import { SHOWCASE_FILE_LIMIT, SHOWCASE_OVER_LIMIT } from '@/src/showcase/limits';
+import { publicPromptPath } from '@/src/publicPrompts';
 import { SKIA_SHOWCASE, skiaPreviewParts } from '@/src/showcase/skiaStage';
 
 export { SHOWCASE_FILE_LIMIT, SHOWCASE_OVER_LIMIT };
 
 /** Public file, rooted at `/`. The browser fetches it; the checker reads the disk. */
 export type ByteReader = (publicPath: string) => Promise<Uint8Array>;
-
-const LAZY_PROMPT: Record<string, string> = {
-  'border-beam': '/prompts/border-beam.md',
-  'liquid-metal': '/prompts/liquid-metal.md',
-  gooey: '/prompts/gooey.md',
-  'drag-drop-physics': '/prompts/drag-drop-physics.md',
-  'spacing-tuner': '/prompts/spacing-tuner.md',
-  'image-generation-loader': '/prompts/image-generation-loader.md',
-  stageshow: '/prompts/stageshow.md',
-  'yogesh-thinking-orbs': '/prompts/yogesh-thinking-orbs.md',
-  'yogesh-orb-creator': '/prompts/yogesh-orb-creator.md',
-  glisse: '/prompts/glisse.md',
-  'open-bot-avatar': '/prompts/open-bot-avatar.md',
-};
 
 const SANS = 'Inter, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
 const INTER_WEIGHTS = [400, 500, 600] as const;
@@ -222,7 +209,7 @@ export function showcaseIds(): string[] {
 }
 
 export async function showcasePrompt(id: string, read: ByteReader): Promise<string> {
-  const path = LAZY_PROMPT[id];
+  const path = publicPromptPath(id);
   if (path) return decodeUtf8(await read(path));
   return promptFor(id);
 }
