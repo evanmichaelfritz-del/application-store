@@ -29,7 +29,7 @@ jobs:
         id: chrome-cache
         with:
           path: node_modules/.cache/puppeteer
-          key: chrome-headless-shell-157.0.8103.50-${{ runner.os }}
+          key: chrome-pin-${{ hashFiles('scripts/chrome-pin.mjs') }}-${{ runner.os }}
       - name: Install libraries for the pinned headless shell
         run: |
           sudo apt-get update
@@ -45,44 +45,7 @@ jobs:
         id: chrome
         run: |
           echo "chrome-cache-hit=${{ steps.chrome-cache.outputs.cache-hit }}"
-          node --input-type=module <<'JS'
-          import { spawnSync } from 'node:child_process';
-          import { appendFileSync, existsSync } from 'node:fs';
-          import { Browser, computeExecutablePath, detectBrowserPlatform, install } from '@puppeteer/browsers';
-
-          const buildId = '157.0.8103.50';
-          const expectedHash = '7bf0d41e424efd1d6281c4162993ab9dc5de92fac213c211614905a71c057d0f';
-          const cacheDir = 'node_modules/.cache/puppeteer';
-          const platform = detectBrowserPlatform();
-          if (!platform) {
-            console.error('no browser platform');
-            process.exit(1);
-          }
-          const executablePath = computeExecutablePath({
-            browser: Browser.CHROMEHEADLESSSHELL,
-            buildId,
-            cacheDir,
-            platform,
-          });
-          if (!existsSync(executablePath)) {
-            await install({
-              browser: Browser.CHROMEHEADLESSSHELL,
-              buildId,
-              cacheDir,
-              platform,
-              expectedHash: platform === 'linux' ? expectedHash : undefined,
-            });
-          }
-          const version = spawnSync(executablePath, ['--version'], { encoding: 'utf8' });
-          const text = `${version.stdout || ''}${version.stderr || ''}`.trim();
-          console.log(`chrome-path ${executablePath}`);
-          console.log(`chrome-version ${text}`);
-          if (version.status !== 0 || !text.includes(buildId)) {
-            console.error('pinned chrome-headless-shell did not launch');
-            process.exit(1);
-          }
-          appendFileSync(process.env.GITHUB_OUTPUT, `path=${executablePath}\n`);
-          JS
+          node scripts/install-pinned-chrome.mjs
       - run: npm test
         env:
           CHROME_PATH: ${{ steps.chrome.outputs.path }}
