@@ -15,15 +15,12 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Browser, computeExecutablePath, detectBrowserPlatform, install } from '@puppeteer/browsers';
 import puppeteer from 'puppeteer-core';
+import { CHROME_BUILD_ID, CHROME_LINUX_SHA256 } from './chrome-pin.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const html = pathToFileURL(join(root, 'public/parity/open-bot-avatar.html')).href;
 const FLUFFY_LINE = 'Fluffy was too slow here, so the finish is Flat.';
 const GLASS_LINE = 'Glass was too slow here, so the finish is Flat.';
-/** Pinned to the chrome-headless-shell revision shipped with puppeteer-core 25.17. */
-const CHROME_BUILD_ID = '157.0.8103.50';
-/** SHA-256 of chrome-headless-shell-linux64.zip for that revision. */
-const CHROME_LINUX_SHA256 = '7bf0d41e424efd1d6281c4162993ab9dc5de92fac213c211614905a71c057d0f';
 const optionalBuild = process.env.VERCEL === '1';
 const failures = [];
 
