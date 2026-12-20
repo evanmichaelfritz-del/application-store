@@ -1,3 +1,5 @@
+import { publicPromptPath } from '../../publicPrompts';
+
 /** Lazy agent prompts. Each sheet fetches its file on open so the text stays out of the main bundle. */
 const cache = new Map<string, Promise<string>>();
 
@@ -27,8 +29,8 @@ export function reloadPublicPrompt(url: string): Promise<string> {
   return fetchPrompt(url);
 }
 
-export const YOGESH_THINKING_ORBS_PROMPT_PATH = '/prompts/yogesh-thinking-orbs.md';
-export const YOGESH_ORB_CREATOR_PROMPT_PATH = '/prompts/yogesh-orb-creator.md';
+export const YOGESH_THINKING_ORBS_PROMPT_PATH = publicPromptPath('yogesh-thinking-orbs') ?? '';
+export const YOGESH_ORB_CREATOR_PROMPT_PATH = publicPromptPath('yogesh-orb-creator') ?? '';
 
 export function loadYogeshThinkingOrbsPrompt(): Promise<string> {
   return loadPublicPrompt(YOGESH_THINKING_ORBS_PROMPT_PATH);
