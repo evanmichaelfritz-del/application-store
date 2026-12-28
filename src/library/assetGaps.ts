@@ -85,6 +85,9 @@ export const ASSET_GAPS: Readonly<Record<string, readonly string[]>> = {
     'The Copy\'s Submit control is the shared trigger: 32px tall, 13px, white, with a 1px border. The original\'s button is 28px tall, 12px, on the animate fill, 8px under a 20px spacer.',
   ],
   gooey: [],
+  'liquid-metal': [
+    'Pause freezes shader time on the current frame, and Play resumes seamlessly from that frame without jumping ahead by the paused duration.',
+  ],
   'input-clear-dissolve': [
     'Phone widths are a known gap. On the asset page the original\'s stage shrinks to the field; the Copy keeps its fixed stage.',
   ],
