@@ -86,7 +86,7 @@ export const ASSET_GAPS: Readonly<Record<string, readonly string[]>> = {
   ],
   gooey: [],
   'liquid-metal': [
-    "Copy's Play resume continues seamlessly from the paused frame. This is an intentional deviation from live, which jumps ahead by the pause duration.",
+    'Pause freezes shader time on the current frame, and Play resumes seamlessly from that frame without jumping ahead by the paused duration.',
   ],
   'input-clear-dissolve': [
     'Phone widths are a known gap. On the asset page the original\'s stage shrinks to the field; the Copy keeps its fixed stage.',
