@@ -698,6 +698,11 @@ function MarkLive({ onLive }: { onLive: () => void }) {
   return null;
 }
 
+/** Wide previews that must stretch and grow past the default 420px stage. */
+function previewFillsFrame(item: TransitionItem): boolean {
+  return item.fullRow === true || item.id === 'abrar-overview';
+}
+
 function AssetPreview({ item }: { item: TransitionItem }) {
   const [mount, setMount] = useState(0);
   const [failed, setFailed] = useState(false);
@@ -717,14 +722,20 @@ function AssetPreview({ item }: { item: TransitionItem }) {
   return (
     <View
       testID="asset-preview"
-      style={[styles.frame, item.fullRow ? styles.frameFull : styles.frameFixed]}
+      style={[styles.frame, previewFillsFrame(item) ? styles.frameFull : styles.frameFixed]}
     >
       {failed ? (
         <Unavailable />
       ) : (
         <>
           <PreviewBoundary resetKey={mount} onFail={fail}>
-            <View key={mount} style={item.fullRow ? styles.demoFill : styles.demoCenter}>
+            <View
+              key={mount}
+              style={[
+                previewFillsFrame(item) ? styles.demoFill : styles.demoCenter,
+                item.id === 'abrar-overview' ? styles.abrarReplayClear : null,
+              ]}
+            >
               {item.skia ? (
                 <DeferredSkiaDemo item={item} appearance="frame" onUnavailable={fail} onLive={markLive} />
               ) : (
@@ -1274,6 +1285,7 @@ const styles = StyleSheet.create({
   frameFull: { minHeight: 420 },
   demoCenter: { width: '100%', minHeight: 420, alignItems: 'center', justifyContent: 'center' },
   demoFill: { width: '100%', minHeight: 420 },
+  abrarReplayClear: { paddingTop: 48 },
   replay: { position: 'absolute', top: 12, right: 12, zIndex: 6 },
   replayButton: { height: 28 },
   unavailable: {

@@ -17,11 +17,12 @@ export function AbrarOverviewDemo() {
 
   return (
     <Stage
-      style={
+      style={[
+        styles.stageFill,
         scaledHeight > 0
           ? { height: scaledHeight, alignItems: 'stretch', justifyContent: 'flex-start' }
-          : undefined
-      }
+          : null,
+      ]}
     >
       <View
         testID="abrar-overview-preview"
@@ -55,6 +56,12 @@ export function AbrarOverviewDemo() {
 }
 
 const styles = StyleSheet.create({
+  // Asset-page hosts center a shrink-to-fit Stage. A percentage clip width
+  // inside that Stage resolves to 0 unless the Stage itself has a definite width.
+  stageFill: {
+    width: '100%',
+    alignSelf: 'stretch',
+  },
   clip: {
     width: '100%',
     overflow: 'hidden',
