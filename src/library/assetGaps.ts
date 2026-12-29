@@ -1,9 +1,7 @@
 /**
- * Known gaps from the Oct 14, 2026 asset audit (main a201892).
- * Keyed by catalog slug. Only FAIL rows are listed, and only the gaps that
- * row's "What's missing" cell states. Yogesh Orb Creator and Yogesh Thinking
- * Orbs passed and are absent. The nine orb-family cards log the measured
- * Canvas2D coverage residual and the live-card paint lag.
+ * Known gaps keyed by catalog slug. A missing key or an empty list shows
+ * "None logged" on the asset page. Rows began with the Oct 14, 2026 asset
+ * audit and have been added and edited since.
  */
 const MAE_METHOD =
   'MAE is the mean per-channel absolute difference over the full canvas RGB at device pixels.';
@@ -60,13 +58,8 @@ export const ASSET_GAPS: Readonly<Record<string, readonly string[]>> = {
     "The puff halo edge is a smooth haze. The public demo's outline wanders more irregularly.",
     "This asset's photo is the CC0 rose crop above. A different portrait is not this board.",
   ],
-  'preview-tools': [
-    '95.8 KB but still the generic template: code is inlined (byte-matches Copy), but there are no per-state tables, gotchas or parity checklist, and it carries the boilerplate.',
-    'Unused .trigger.',
-  ],
-  'abrar-overview': [
-    'No explicit setup/gotchas section; states are partial (static dashboard).',
-  ],
+  'preview-tools': [],
+  'abrar-overview': [],
   'gooey-plus-menu': [
     'Phone widths are a known gap. On the asset page at 1280 the original\'s stage is 202×200 around the 200×140 group. The Copy centers that group on the document background and has no fixed stage.',
   ],
